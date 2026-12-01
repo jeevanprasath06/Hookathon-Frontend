@@ -20,7 +20,7 @@ const RELAYER_NETWORKS: Record<RelayerNetwork, { chainId: number; rpcUrl: string
 };
 
 function relayerNetwork(value: unknown): RelayerNetwork {
-  return value === 'ethereum-sepolia' ? 'ethereum-sepolia' : 'base-sepolia';
+  return value === 'base-sepolia' ? 'base-sepolia' : 'ethereum-sepolia';
 }
 
 const HOOK_ABI = [
