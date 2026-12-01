@@ -17,11 +17,13 @@ const selectedNetwork = typeof window !== 'undefined'
   ? window.localStorage.getItem(SELECTED_NETWORK_KEY)
   : null;
 
-// Base Sepolia is the default demo deployment. An explicit prior Ethereum
-// Sepolia selection remains respected until the user switches networks again.
+// Ethereum Sepolia is the canonical curator deployment. An explicit prior
+// Base Sepolia selection remains respected until the user switches networks.
 export const ACTIVE_NETWORK: SupportedNetwork = selectedNetwork === 'ethereum-sepolia'
   ? 'ethereum-sepolia'
-  : 'base-sepolia';
+  : selectedNetwork === 'base-sepolia'
+    ? 'base-sepolia'
+    : 'ethereum-sepolia';
 
 const ethereumSepoliaContracts = {
   poolManager:
@@ -106,7 +108,10 @@ export const NETWORK_PROFILES = {
   'ethereum-sepolia': {
     id: 'ethereum-sepolia' as const,
     chainId: Number(env.VITE_CHAIN_ID || 11155111),
-    chainName: env.VITE_NETWORK_NAME || 'Ethereum Sepolia',
+    chainName:
+      env.VITE_NETWORK_NAME && env.VITE_NETWORK_NAME.toLowerCase() !== 'sepolia'
+        ? env.VITE_NETWORK_NAME
+        : 'Ethereum Sepolia',
     rpcUrl: env.VITE_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com',
     fallbackRpcUrl: env.VITE_RPC_FALLBACK_URL || 'https://ethereum-sepolia-rpc.publicnode.com',
     blockExplorer: env.VITE_BLOCK_EXPLORER || 'https://sepolia.etherscan.io',

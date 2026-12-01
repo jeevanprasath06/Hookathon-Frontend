@@ -308,10 +308,6 @@ export interface SwapResult {
   txHash: string;
   blockNumber: number;
   transactionIndex: number;
-  /** True when the wallet submitted through a relayer or smart-account wrapper. */
-  relayedExecution: boolean;
-  /** Actual on-chain sender reported by the submitted transaction. */
-  transactionSender: string;
   commitmentId?: number;
   surchargePips: number;
   amountIn: bigint;
@@ -1172,10 +1168,6 @@ export async function executeSwap(
   const router = new ethers.Contract(CONTRACT_ADDRESSES.universalRouter, UNIVERSAL_ROUTER_ABI, signer);
   const gasEstimate = await runStage('Swap estimation', () => router.execute.estimateGas('0x10', [actions], deadline));
   const tx = await runStage<ethers.ContractTransactionResponse>('Swap submission', () => router.execute('0x10', [actions], deadline, { gasLimit: (gasEstimate * 120n + 99n) / 100n }));
-  // LootJar only attributes a reward when the wallet is the direct transaction origin/caller.
-  // Smart-wallet relayers can execute the swap but cannot safely claim a roll for another address.
-  const transactionSender = ethers.getAddress(tx.from);
-  const relayedExecution = transactionSender.toLowerCase() !== user.toLowerCase();
   const receipt = await runStage('Swap confirmation', () => tx.wait());
   if (!receipt) throw new TransactionError('Swap transaction was not mined.');
 
@@ -1201,8 +1193,6 @@ export async function executeSwap(
     txHash: receipt.hash,
     blockNumber: receipt.blockNumber,
     transactionIndex: receipt.index,
-    relayedExecution,
-    transactionSender,
     commitmentId,
     surchargePips,
     amountIn,
@@ -1443,7 +1433,124 @@ export async function getSigner(): Promise<ethers.Signer> {
   return provider.getSigner();
 }
 
-export async function connectWallet(selectedWallet?: WalletProvider): Promise<{ address: string; signer: ethers.Signer; chainId: number }> {
+async function waitForWalletChain(
+  wallet: WalletProvider,
+  targetChainId: number,
+  timeoutMs = 1800
+): Promise<number> {
+  const readCurrentChain = async () => Number(await wallet.request({ method: 'eth_chainId' }));
+  let current = await readCurrentChain();
+  if (current === targetChainId) return current;
+
+  return new Promise<number>((resolve) => {
+    let settled = false;
+    let pollTimer: number | undefined;
+    let timeoutTimer: number | undefined;
+
+    const finish = (value: number) => {
+      if (settled) return;
+      settled = true;
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
+      if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer);
+      wallet.removeListener('chainChanged', onChainChanged as (...args: never[]) => void);
+      resolve(value);
+    };
+
+    const onChainChanged = (hexChainId: string) => {
+      const next = Number(hexChainId);
+      if (next === targetChainId) finish(next);
+    };
+
+    wallet.on('chainChanged', onChainChanged as (...args: never[]) => void);
+    pollTimer = window.setInterval(() => {
+      void readCurrentChain().then((next) => {
+        current = next;
+        if (next === targetChainId) finish(next);
+      }).catch(() => {});
+    }, 150);
+
+    timeoutTimer = window.setTimeout(() => {
+      void readCurrentChain().then(finish).catch(() => finish(current));
+    }, timeoutMs);
+  });
+}
+
+export async function switchWalletChain(
+  wallet: WalletProvider,
+  target: {
+    chainId: number;
+    chainName: string;
+    fallbackRpcUrl: string;
+    blockExplorer: string;
+  }
+): Promise<number> {
+  const hexChainId = `0x${target.chainId.toString(16)}`;
+  const publicRpcs =
+    target.chainId === 84532
+      ? Array.from(new Set(['https://sepolia.base.org', target.fallbackRpcUrl]))
+      : [target.fallbackRpcUrl];
+  const addChainParams = {
+    chainId: hexChainId,
+    chainName: target.chainName,
+    rpcUrls: publicRpcs,
+    blockExplorerUrls: [target.blockExplorer],
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  };
+
+  let triedAdd = false;
+  try {
+    await wallet.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: hexChainId }],
+    });
+  } catch (error: unknown) {
+    const code = (error as { code?: number }).code;
+    if (code === 4001) {
+      throw new WalletError(`Network switch to ${target.chainName} was rejected in Phantom.`);
+    }
+    if (code === 4902 || code === -32603) {
+      triedAdd = true;
+      await wallet.request({
+        method: 'wallet_addEthereumChain',
+        params: [addChainParams],
+      });
+      await wallet.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: hexChainId }],
+      }).catch(() => {});
+    } else {
+      throw new WalletError(`Please switch your wallet to ${target.chainName}.`);
+    }
+  }
+
+  let switchedId = await waitForWalletChain(wallet, target.chainId, 450);
+  if (switchedId !== target.chainId && !triedAdd) {
+    try {
+      await wallet.request({
+        method: 'wallet_addEthereumChain',
+        params: [addChainParams],
+      });
+      await wallet.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: hexChainId }],
+      }).catch(() => {});
+      switchedId = await waitForWalletChain(wallet, target.chainId, 1000);
+    } catch (addError: unknown) {
+      if ((addError as { code?: number }).code === 4001) {
+        throw new WalletError(`Network switch to ${target.chainName} was rejected in Phantom.`);
+      }
+    }
+  }
+
+  if (switchedId !== target.chainId) {
+    throw new WalletError(`Switch to ${target.chainName} on Phantom`);
+  }
+  return switchedId;
+}
+
+export async function connectWallet(
+  selectedWallet?: WalletProvider
+): Promise<{ address: string; signer: ethers.Signer; chainId: number }> {
   const wallet = selectedWallet ?? getSelectedWallet();
   if (!wallet) throw new WalletError('No wallet selected.');
   const provider = new ethers.BrowserProvider(wallet);
@@ -1451,33 +1558,11 @@ export async function connectWallet(selectedWallet?: WalletProvider): Promise<{ 
   if (!accounts[0]) throw new WalletError('Wallet returned no account.');
 
   const network = await provider.getNetwork();
-  return { address: ethers.getAddress(accounts[0]), signer: await provider.getSigner(), chainId: Number(network.chainId) };
-}
-
-/** Requests a switch to the network configured for the current LootJar deployment. */
-export async function switchToConfiguredNetwork(wallet: WalletProvider): Promise<void> {
-  try {
-    await wallet.request({
-      method: 'wallet_switchEthereumChain',
-      params: [{ chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}` }],
-    });
-  } catch (error: unknown) {
-    if ((error as { code?: number }).code !== 4902) throw error;
-    await wallet.request({
-      method: 'wallet_addEthereumChain',
-      params: [{
-        chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}`,
-        chainName: NETWORK_CONFIG.chainName,
-        rpcUrls: [NETWORK_CONFIG.fallbackRpcUrl],
-        blockExplorerUrls: [NETWORK_CONFIG.blockExplorer],
-        nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-      }],
-    });
-  }
-  const switchedChain = await wallet.request({ method: 'eth_chainId' });
-  if (Number(switchedChain) !== NETWORK_CONFIG.chainId) {
-    throw new WalletError(`Please switch to ${NETWORK_CONFIG.chainName}.`);
-  }
+  return {
+    address: ethers.getAddress(accounts[0]),
+    signer: await provider.getSigner(),
+    chainId: Number(network.chainId),
+  };
 }
 
 export function isTransactionError(error: unknown): boolean {

@@ -26,6 +26,7 @@ interface NavbarProps {
   isWrongNetwork: boolean;
   isConnecting: boolean;
   onConnectWallet: () => void;
+  onSwitchNetwork?: () => void;
   onMintTokens: () => void;
   isMinting: boolean;
   showFaucet: boolean;
@@ -43,6 +44,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isWrongNetwork,
   isConnecting,
   onConnectWallet,
+  onSwitchNetwork,
   onMintTokens,
   isMinting,
   showFaucet,
@@ -205,7 +207,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Connect / User Pill (10% Gold Accent CTA) */}
           {isWrongNetwork ? (
             <button
-              onClick={onConnectWallet}
+              onClick={onSwitchNetwork ?? onConnectWallet}
               disabled={isConnecting}
               className="flex items-center gap-1.5 bg-[rgba(229,195,120,0.14)] hover:bg-[rgba(229,195,120,0.22)] text-[#e5c378] border border-[rgba(229,195,120,0.35)] text-[10px] sm:text-xs px-2 sm:px-3.5 py-1.5 rounded-full transition-all font-medium"
             >
