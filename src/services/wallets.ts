@@ -20,7 +20,15 @@ export function isPhantomWallet(wallet: WalletOption): boolean {
 
 /** Fallback for Phantom installations that do not announce through EIP-6963. */
 export function getPhantomInjectedWallet(): WalletOption | null {
-  const phantom = (window as typeof window & { phantom?: { ethereum?: WalletProvider } }).phantom?.ethereum;
+  const host = window as typeof window & {
+    phantom?: { ethereum?: WalletProvider };
+    ethereum?: WalletProvider;
+  };
+  // Phantom can expose its EVM provider either on window.phantom.ethereum or
+  // directly as the injected provider. Only accept the latter when Phantom's
+  // own marker is present; never treat an arbitrary injected wallet as Phantom.
+  const phantom = host.phantom?.ethereum
+    ?? (host.ethereum?.isPhantom === true ? host.ethereum : undefined);
   if (!phantom) return null;
   return { id: 'phantom-injected', name: 'Phantom', rdns: 'app.phantom', provider: phantom };
 }
