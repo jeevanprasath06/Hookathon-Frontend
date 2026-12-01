@@ -6,7 +6,7 @@ import { TokenJarView } from './views/TokenJarView';
 import { CuratorView } from './views/CuratorView';
 import { FaucetModal } from './components/FaucetModal';
 import { ToastStack, type ToastKind, type ToastMessage } from './components/Toast';
-import { discoverWallets, selectWallet, type WalletOption, type WalletProvider } from './services/wallets';
+import { discoverWallets, getPhantomInjectedWallet, isPhantomWallet, selectWallet, type WalletOption, type WalletProvider } from './services/wallets';
 import { closeCustodyPosition, openCustodyPosition, prefetchCustodyPositions } from './services/custody';
 import {
   claimRoll,
@@ -20,6 +20,7 @@ import {
   mintTestTokens,
   releaseJar,
   removeLiquidity,
+  switchToConfiguredNetwork,
   type ProtocolStats,
   type SwapDirection,
   type SwapQuote,
@@ -80,6 +81,7 @@ export function App() {
   const [isConnecting, setIsConnecting] = useState(false);
   const [wallets, setWallets] = useState<WalletOption[]>([]);
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
+  const [networkSwitchPrompt, setNetworkSwitchPrompt] = useState<{ wallet: WalletOption; address: string; chainId: number } | null>(null);
   const [activeWallet, setActiveWallet] = useState<WalletProvider | null>(null);
   const [isMinting, setIsMinting] = useState(false);
   const [isFaucetOpen, setIsFaucetOpen] = useState(false);
@@ -167,16 +169,20 @@ export function App() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [selectedPool, address, isAdding, isRemoving, isMinting, poolRefreshKey]);
 
-  useEffect(() => discoverWallets((wallet) => setWallets((current) =>
-    current.some((item) => item.id === wallet.id || item.provider === wallet.provider) ? current : [...current, wallet]
-  )), []);
+  useEffect(() => {
+    const addPhantom = (wallet: WalletOption) => {
+      if (!isPhantomWallet(wallet)) return;
+      setWallets((current) => current.some((item) => item.id === wallet.id || item.provider === wallet.provider) ? current : [...current, wallet]);
+    };
+    const fallback = getPhantomInjectedWallet();
+    if (fallback) addPhantom(fallback);
+    return discoverWallets(addPhantom);
+  }, []);
 
   useEffect(() => {
     const saved = sessionStorage.getItem('lootjar_wallet');
     if (!saved || activeWallet) return;
-    const option = saved === 'injected' && window.ethereum
-      ? { provider: window.ethereum as WalletProvider }
-      : wallets.find((wallet) => wallet.rdns === saved);
+    const option = wallets.find((wallet) => wallet.rdns === saved);
     if (!option) return;
     let cancelled = false;
     const version = walletVersion.current;
@@ -233,17 +239,42 @@ export function App() {
     walletVersion.current++;
     setIsConnecting(true);
     try {
-      const { address: nextAddress } = await connectWallet(wallet.provider);
+      const { address: nextAddress, chainId: walletChainId } = await connectWallet(wallet.provider);
+      if (walletChainId !== NETWORK_CONFIG.chainId) {
+        setWalletPickerOpen(false);
+        setNetworkSwitchPrompt({ wallet, address: nextAddress, chainId: walletChainId });
+        return;
+      }
       selectWallet(wallet.provider);
       setUserStats(null);
       setActiveWallet(wallet.provider);
       setAddress(nextAddress);
-      setChainId(NETWORK_CONFIG.chainId);
-      sessionStorage.setItem('lootjar_wallet', wallet.rdns || (wallet.provider === window.ethereum ? 'injected' : ''));
+      setChainId(walletChainId);
+      sessionStorage.setItem('lootjar_wallet', wallet.rdns || 'app.phantom');
       setWalletPickerOpen(false);
       pushToast('success', 'Wallet connected', nextAddress);
     } catch (connectError) {
       pushToast('error', 'Connection failed', errorMessage(connectError));
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleConfirmNetworkSwitch = async () => {
+    if (!networkSwitchPrompt) return;
+    setIsConnecting(true);
+    try {
+      await switchToConfiguredNetwork(networkSwitchPrompt.wallet.provider);
+      selectWallet(networkSwitchPrompt.wallet.provider);
+      setUserStats(null);
+      setActiveWallet(networkSwitchPrompt.wallet.provider);
+      setAddress(networkSwitchPrompt.address);
+      setChainId(NETWORK_CONFIG.chainId);
+      sessionStorage.setItem('lootjar_wallet', networkSwitchPrompt.wallet.rdns || 'app.phantom');
+      setNetworkSwitchPrompt(null);
+      pushToast('success', `Connected to ${NETWORK_CONFIG.chainName}`, networkSwitchPrompt.address);
+    } catch (switchError) {
+      pushToast('error', 'Network switch failed', errorMessage(switchError));
     } finally {
       setIsConnecting(false);
     }
@@ -257,6 +288,7 @@ export function App() {
     setAddress(null);
     setChainId(null);
     setUserStats(null);
+    setNetworkSwitchPrompt(null);
     setWalletPickerOpen(false);
     pushToast('success', 'Wallet disconnected');
   };
@@ -469,6 +501,7 @@ export function App() {
   const selectedStats = selectedPool === 'USDC' ? protocolStats
     : protocolStats && currentPepeSnapshot?.authorized ? { ...protocolStats, ...currentPepeSnapshot } : null;
   const quoteBalance = selectedPool === 'USDC' ? userStats?.usdcBalanceRaw ?? 0n : currentPepeSnapshot?.quoteBalance ?? 0n;
+  const phantomWallets = wallets.filter(isPhantomWallet);
 
   if (CONFIG_ERRORS.length > 0) {
     return (
@@ -660,16 +693,29 @@ export function App() {
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4" onClick={() => !isConnecting && setWalletPickerOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="wallet-picker-title" className="glass-panel w-full max-w-sm rounded-3xl p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-4"><h2 id="wallet-picker-title" className="text-lg font-semibold text-white">Connect a wallet</h2><button type="button" disabled={isConnecting} onClick={() => setWalletPickerOpen(false)} className="text-[#cbd5e1]" aria-label="Close">✕</button></div>
-            <p className="mt-2 text-xs text-[#a2a7b5]">Choose an installed browser wallet.</p>
+            <p className="mt-2 text-xs text-[#a2a7b5]">Connect with Phantom to trade and collect LootJar rewards.</p>
             {activeWallet && <button type="button" disabled={isConnecting} onClick={handleDisconnect} className="mt-4 w-full rounded-xl border border-white/15 px-4 py-3 text-left text-sm text-[#f3f5f8] hover:bg-white/10">Disconnect wallet</button>}
             <div className="mt-4 flex flex-col gap-2">
-              {[...wallets, ...(window.ethereum && !wallets.some((wallet) => wallet.provider === window.ethereum) ? [{ id: 'injected', name: 'Browser wallet', provider: window.ethereum as WalletProvider }] : [])].map((wallet) => (
+              {phantomWallets.map((wallet) => (
                 <button key={wallet.id} disabled={isConnecting} onClick={() => void handleWalletSelection(wallet)} className="flex items-center gap-3 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3 text-left text-sm text-white hover:bg-white/10 disabled:opacity-50">
-                  {wallet.icon?.startsWith('data:image/') && <img src={wallet.icon} alt="" className="h-7 w-7 rounded-full" />}
-                  <span>{wallet.name}</span>
+                  {wallet.icon ? <img src={wallet.icon} alt="Phantom" className="h-7 w-7 rounded-full" /> : <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ab9ff2] font-semibold text-[#15111f]">P</span>}
+                  <span>Phantom</span>
                 </button>
               ))}
-              {wallets.length === 0 && !window.ethereum && <p className="text-sm text-[#cbd5e1]">No browser wallets detected. Install a wallet extension or open this app in a wallet browser.</p>}
+              {phantomWallets.length === 0 && <p className="text-sm leading-6 text-[#cbd5e1]">Phantom was not detected. Install Phantom or open LootJar in the Phantom wallet browser.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+      {networkSwitchPrompt && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4" onClick={() => !isConnecting && setNetworkSwitchPrompt(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="network-switch-title" className="glass-panel w-full max-w-sm rounded-3xl p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#e5c378]/30 bg-[#e5c378]/10 text-lg text-[#f6e8c3]">↗</div>
+            <h2 id="network-switch-title" className="mt-4 text-lg font-semibold text-white">Switch to {NETWORK_CONFIG.chainName}</h2>
+            <p className="mt-2 text-sm leading-6 text-[#cbd5e1]">Your Phantom wallet is on chain {networkSwitchPrompt.chainId}. LootJar is currently connected to {NETWORK_CONFIG.chainName}.</p>
+            <div className="mt-6 flex gap-3">
+              <button type="button" disabled={isConnecting} onClick={() => setNetworkSwitchPrompt(null)} className="flex-1 rounded-xl border border-white/15 px-4 py-3 text-sm text-white hover:bg-white/10 disabled:opacity-50">Cancel</button>
+              <button type="button" autoFocus disabled={isConnecting} onClick={() => void handleConfirmNetworkSwitch()} className="btn-gold-primary flex-1 rounded-xl px-4 py-3 text-sm font-semibold disabled:opacity-50">{isConnecting ? 'Switching…' : 'Switch network'}</button>
             </div>
           </div>
         </div>

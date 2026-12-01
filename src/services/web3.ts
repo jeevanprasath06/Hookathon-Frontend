@@ -1443,46 +1443,41 @@ export async function getSigner(): Promise<ethers.Signer> {
   return provider.getSigner();
 }
 
-export async function connectWallet(selectedWallet?: WalletProvider): Promise<{ address: string; signer: ethers.Signer }> {
+export async function connectWallet(selectedWallet?: WalletProvider): Promise<{ address: string; signer: ethers.Signer; chainId: number }> {
   const wallet = selectedWallet ?? getSelectedWallet();
   if (!wallet) throw new WalletError('No wallet selected.');
   const provider = new ethers.BrowserProvider(wallet);
   const accounts: string[] = await provider.send('eth_requestAccounts', []);
   if (!accounts[0]) throw new WalletError('Wallet returned no account.');
 
-  let network = await provider.getNetwork();
-  if (Number(network.chainId) !== NETWORK_CONFIG.chainId) {
-    try {
-      await wallet.request({
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}` }],
-      });
-    } catch (error: unknown) {
-      const code = (error as { code?: number }).code;
-      if (code === 4902) {
-        await wallet.request({
-          method: 'wallet_addEthereumChain',
-          params: [
-            {
-              chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}`,
-              chainName: NETWORK_CONFIG.chainName,
-              rpcUrls: [NETWORK_CONFIG.fallbackRpcUrl],
-              blockExplorerUrls: [NETWORK_CONFIG.blockExplorer],
-              nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-            },
-          ],
-        });
-      } else {
-        throw new WalletError('Please switch to the configured network.');
-      }
-    }
-    const switchedChain = await wallet.request({ method: 'eth_chainId' });
-    if (Number(switchedChain) !== NETWORK_CONFIG.chainId) {
-      throw new WalletError('Wrong network selected.');
-    }
-  }
+  const network = await provider.getNetwork();
+  return { address: ethers.getAddress(accounts[0]), signer: await provider.getSigner(), chainId: Number(network.chainId) };
+}
 
-  return { address: ethers.getAddress(accounts[0]), signer: await provider.getSigner() };
+/** Requests a switch to the network configured for the current LootJar deployment. */
+export async function switchToConfiguredNetwork(wallet: WalletProvider): Promise<void> {
+  try {
+    await wallet.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}` }],
+    });
+  } catch (error: unknown) {
+    if ((error as { code?: number }).code !== 4902) throw error;
+    await wallet.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: `0x${NETWORK_CONFIG.chainId.toString(16)}`,
+        chainName: NETWORK_CONFIG.chainName,
+        rpcUrls: [NETWORK_CONFIG.fallbackRpcUrl],
+        blockExplorerUrls: [NETWORK_CONFIG.blockExplorer],
+        nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+      }],
+    });
+  }
+  const switchedChain = await wallet.request({ method: 'eth_chainId' });
+  if (Number(switchedChain) !== NETWORK_CONFIG.chainId) {
+    throw new WalletError(`Please switch to ${NETWORK_CONFIG.chainName}.`);
+  }
 }
 
 export function isTransactionError(error: unknown): boolean {
