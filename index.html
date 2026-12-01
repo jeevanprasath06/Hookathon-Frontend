@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LootJar | Uniswap v4 Hook Trading & Rewards</title>
+    <meta name="description" content="Swap, provide liquidity, claim rewards, and inspect LootJar on-chain state." />
+    <style>
+      #network-transition { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: #090a0f; color: #f6e8c3; font: 500 14px system-ui, sans-serif; opacity: 0; visibility: hidden; transition: opacity 180ms ease, visibility 180ms; }
+      #network-transition.visible { opacity: 1; visibility: visible; }
+      @media (prefers-reduced-motion: reduce) { #network-transition { transition: none; } }
+    </style>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Sora:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#090812] text-[#e5e0f0] min-h-screen antialiased selection:bg-[#ff2d78]/30 selection:text-white">
+    <div id="network-transition" role="status" aria-live="polite">Switching network…</div>
+    <script>try { if (sessionStorage.getItem('lootjar_network_transition')) document.getElementById('network-transition').classList.add('visible'); } catch {}</script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
