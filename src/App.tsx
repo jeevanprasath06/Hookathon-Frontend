@@ -335,10 +335,12 @@ export function App() {
       const signer = await getSigner();
       const result = await executeSwap(signer, direction, amountIn, quote);
       pushToast(
-        'success',
-        'Swap confirmed',
+        result.relayedExecution ? 'warning' : 'success',
+        result.relayedExecution ? 'Swap confirmed without a reward roll' : 'Swap confirmed',
         topOfBlockAttempt
           ? `Block ${result.blockNumber}, transaction index ${result.transactionIndex}${result.transactionIndex === 0 ? ' (first transaction)' : ' (not first)'}. Transaction: ${result.txHash}`
+          : result.relayedExecution
+          ? `This wallet used relayed execution (${result.transactionSender}). LootJar rewards require a direct wallet transaction from ${address}. Switch off smart-wallet, sponsored, or relayer mode and retry. Transaction: ${result.txHash}`
           : result.commitmentId !== undefined
           ? `Commitment #${result.commitmentId} created. Resolve it in the next 256 blocks.`
           : `No reward roll was created for this swap. Transaction: ${result.txHash}`

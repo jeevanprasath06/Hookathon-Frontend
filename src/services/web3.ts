@@ -308,6 +308,10 @@ export interface SwapResult {
   txHash: string;
   blockNumber: number;
   transactionIndex: number;
+  /** True when the wallet submitted through a relayer or smart-account wrapper. */
+  relayedExecution: boolean;
+  /** Actual on-chain sender reported by the submitted transaction. */
+  transactionSender: string;
   commitmentId?: number;
   surchargePips: number;
   amountIn: bigint;
@@ -1168,6 +1172,10 @@ export async function executeSwap(
   const router = new ethers.Contract(CONTRACT_ADDRESSES.universalRouter, UNIVERSAL_ROUTER_ABI, signer);
   const gasEstimate = await runStage('Swap estimation', () => router.execute.estimateGas('0x10', [actions], deadline));
   const tx = await runStage<ethers.ContractTransactionResponse>('Swap submission', () => router.execute('0x10', [actions], deadline, { gasLimit: (gasEstimate * 120n + 99n) / 100n }));
+  // LootJar only attributes a reward when the wallet is the direct transaction origin/caller.
+  // Smart-wallet relayers can execute the swap but cannot safely claim a roll for another address.
+  const transactionSender = ethers.getAddress(tx.from);
+  const relayedExecution = transactionSender.toLowerCase() !== user.toLowerCase();
   const receipt = await runStage('Swap confirmation', () => tx.wait());
   if (!receipt) throw new TransactionError('Swap transaction was not mined.');
 
@@ -1193,6 +1201,8 @@ export async function executeSwap(
     txHash: receipt.hash,
     blockNumber: receipt.blockNumber,
     transactionIndex: receipt.index,
+    relayedExecution,
+    transactionSender,
     commitmentId,
     surchargePips,
     amountIn,

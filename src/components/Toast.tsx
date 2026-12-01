@@ -1,7 +1,7 @@
 import React from 'react';
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
-export type ToastKind = 'success' | 'error' | 'info';
+export type ToastKind = 'success' | 'error' | 'warning' | 'info';
 
 export interface ToastMessage {
   id: number;
@@ -18,12 +18,14 @@ interface ToastStackProps {
 const icons = {
   success: CheckCircle2,
   error: AlertCircle,
+  warning: AlertTriangle,
   info: Info,
 };
 
 const styles = {
   success: 'border-[rgba(229,195,120,0.4)] bg-[rgba(229,195,120,0.12)] text-[#e5c378]',
   error: 'border-red-500/40 bg-red-500/10 text-red-300',
+  warning: 'border-amber-400/40 bg-amber-400/10 text-amber-200',
   info: 'border-[rgba(226,232,240,0.25)] bg-white/[0.08] text-[#f3f5f8]',
 };
 
