@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { ERC20_ABI } from '../abi';
-import { CONTRACT_ADDRESSES, NETWORK_CONFIG, poolForQuote, TOKENS, type PoolQuote } from '../config/contracts';
+import { CONTRACT_ADDRESSES, NETWORK_CONFIG, poolForQuote, type PoolQuote } from '../config/contracts';
 import { fetchCustodyStatus } from './custody';
 import { getSigner, isValidTickRange, previewAddLiquidity, readProvider, type TickRange } from './web3';
 
@@ -24,19 +24,19 @@ export async function runJitProbe(weth: bigint, usdc: bigint, range: TickRange, 
   const expectedHash = NETWORK_CONFIG.id === 'base-sepolia'
     ? '0xb22ce02cdf7032d3da6c2180efb8c6c6cf170a65f9e05a0b76f20569e2dbd25c'
     : '0xf0c604e16d96ff7de642253c7d4f592e4fceb0103fbe8684c4479f16393439e7';
-  if (!address || !ethers.isAddress(address) || !expectedHash) throw new Error('Judge probe is not configured.');
+  if (!ethers.isAddress(address)) throw new Error('JIT probe address invalid. Reload the app and try again.');
   if (!isValidTickRange(range) || sqrtPrice === 0n || weth < 0n || usdc < 0n) throw new Error('Choose valid deposit amounts and ticks.');
   const status = await fetchCustodyStatus(pool);
   if (!status) throw new Error('Custody is not configured.');
   const probe = new ethers.Contract(address, ABI, readProvider);
   const [code, custody, hook] = await Promise.all([readProvider.getCode(address), probe.custody(), probe.hook()]);
   if (ethers.keccak256(code) !== expectedHash || custody.toLowerCase() !== status.address.toLowerCase() || hook.toLowerCase() !== selected.key.hooks.toLowerCase()) throw new Error('Judge probe deployment mismatch.');
-  const wethFirst = selected.key.currency0.toLowerCase() === TOKENS.WETH.address.toLowerCase();
-  const preview = previewAddLiquidity(weth, usdc, sqrtPrice, range, wethFirst);
+  const baseFirst = selected.key.currency0.toLowerCase() === selected.base.address.toLowerCase();
+  const preview = previewAddLiquidity(weth, usdc, sqrtPrice, range, baseFirst);
   if (preview.safeLiquidity <= 0n || [weth, usdc, preview.safeLiquidity].some(x => x >= 1n << 128n)) throw new Error('Invalid test deposit size.');
   const signer = await getSigner();
   const user = await signer.getAddress();
-  const approvals = await Promise.all(([[TOKENS.WETH.address, weth], [selected.quote.address, usdc]] as const).map(async ([token, amount]) => {
+  const approvals = await Promise.all(([[selected.base.address, weth], [selected.quote.address, usdc]] as const).map(async ([token, amount]) => {
     const erc = new ethers.Contract(token, ERC20_ABI, signer);
     if (BigInt(await erc.balanceOf(user)) < amount) throw new Error('Insufficient token balance for the test maximums.');
     return { erc, amount, allowance: BigInt(await erc.allowance(user, address)) };
@@ -48,7 +48,7 @@ export async function runJitProbe(weth: bigint, usdc: bigint, range: TickRange, 
     }
   }
   const data = probe.interface.encodeFunctionData('run', [Object.values(selected.key), range.tickLower, range.tickUpper,
-    preview.safeLiquidity, wethFirst ? weth : usdc, wethFirst ? usdc : weth]);
+    preview.safeLiquidity, baseFirst ? weth : usdc, baseFirst ? usdc : weth]);
   const request = { to: address, data, gasLimit: 3_000_000n };
   try { await readProvider.call({ ...request, from: user }); throw new Error('Simulation succeeded: the hook did not reject this test.'); }
   catch (error) { if (!isAntiJitRevert(error)) throw error; }
