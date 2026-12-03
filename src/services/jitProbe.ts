@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { ERC20_ABI } from '../abi';
-import { poolForQuote, TOKENS, type PoolQuote } from '../config/contracts';
+import { CONTRACT_ADDRESSES, NETWORK_CONFIG, poolForQuote, TOKENS, type PoolQuote } from '../config/contracts';
 import { fetchCustodyStatus } from './custody';
 import { getSigner, isValidTickRange, previewAddLiquidity, readProvider, type TickRange } from './web3';
 
@@ -18,8 +18,12 @@ export function isAntiJitRevert(error: unknown): boolean {
 export async function runJitProbe(weth: bigint, usdc: bigint, range: TickRange, sqrtPrice: bigint,
   submitted: (hash: string) => void, pool: PoolQuote = 'USDC'): Promise<{ hash: string; status: string }> {
   const selected = poolForQuote(pool);
-  const address = import.meta.env.VITE_JIT_PROBE_ADDRESS as string | undefined;
-  const expectedHash = import.meta.env.VITE_JIT_PROBE_CODE_HASH as string | undefined;
+  const address = CONTRACT_ADDRESSES.jitProbe;
+  // These hashes pin the deployed probes to the same custody and hook stack
+  // used by this frontend. A stale deployment variable cannot bypass the check.
+  const expectedHash = NETWORK_CONFIG.id === 'base-sepolia'
+    ? '0xb22ce02cdf7032d3da6c2180efb8c6c6cf170a65f9e05a0b76f20569e2dbd25c'
+    : '0xf0c604e16d96ff7de642253c7d4f592e4fceb0103fbe8684c4479f16393439e7';
   if (!address || !ethers.isAddress(address) || !expectedHash) throw new Error('Judge probe is not configured.');
   if (!isValidTickRange(range) || sqrtPrice === 0n || weth < 0n || usdc < 0n) throw new Error('Choose valid deposit amounts and ticks.');
   const status = await fetchCustodyStatus(pool);
